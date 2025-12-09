@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Ramp Run: Automate or Die</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+
+        /* Ramp Dark Mode Background */
+        body { margin: 0; background: #1A1A1A; display: flex; justify-content: center; align-items: center; height: 100vh; color: white; font-family: 'Inter', sans-serif; overflow: hidden; }
+        
+        /* Game Container Wrapper */
+        #game-wrapper { position: relative; width: 800px; height: 400px; }
+
+        /* Canvas Container */
+        #game-container { 
+            box-shadow: 0 0 30px rgba(195, 245, 60, 0.2); 
+            border: 2px solid #C3F53C; 
+            width: 100%; 
+            height: 100%; 
+            border-radius: 12px; 
+            overflow: hidden; 
+        }
+
+        /* MODAL STYLES */
+        #game-over-modal {
+            display: none; /* Hidden by default */
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.95);
+            border: 2px solid #C3F53C;
+            border-radius: 16px;
+            padding: 40px;
+            text-align: center;
+            z-index: 100;
+            width: 400px;
+            box-shadow: 0 0 50px rgba(0,0,0,0.8);
+        }
+
+        h1 {
+            color: #C3F53C;
+            font-size: 32px;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            font-weight: 900;
+            line-height: 1.1;
+        }
+        
+        p { color: #fff; margin-bottom: 30px; font-size: 16px; }
+
+        .btn-container {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        /* HIRE ME BUTTON (Primary) */
+        .btn-primary {
+            background-color: #C3F53C;
+            color: #000;
+            text-decoration: none;
+            padding: 15px 0;
+            font-weight: 800;
+            font-size: 18px;
+            border-radius: 8px;
+            text-transform: uppercase;
+            display: block;
+            width: 100%;
+            transition: transform 0.1s;
+        }
+        .btn-primary:hover { transform: scale(1.02); }
+
+        /* PLAY AGAIN BUTTON (Secondary) */
+        .btn-secondary {
+            background: transparent;
+            color: #fff;
+            border: 2px solid #333;
+            padding: 12px 0;
+            font-weight: 700;
+            font-size: 14px;
+            border-radius: 8px;
+            cursor: pointer;
+            text-transform: uppercase;
+            width: 100%;
+            transition: background 0.2s;
+        }
+        .btn-secondary:hover { background: #333; }
+
+    </style>
+</head>
+<body>
+
+<div id="game-wrapper">
+    <div id="game-container"></div>
+    
+    <div id="game-over-modal">
+        <h1 id="modal-title">UH OH<br>POLICY VIOLATION</h1>
+        <p id="modal-desc">Manual entry detected.</p>
+        
+        <div class="btn-container">
+            <a href="https://www.dcm2.com/about" target="_blank" class="btn-primary">HIRE ME</a>
+            <button onclick="restartGame()" class="btn-secondary">Play Again</button>
+        </div>
+    </div>
+</div>
+
+<script>
+const config = {
+    type: Phaser.AUTO,
+    width: 800,
+    height: 400,
+    parent: 'game-container',
+    render: { pixelArt: true },
+    physics: {
+        default: 'arcade',
+        arcade: {
+            gravity: { y: 1200 }, 
+            debug: false
+        }
+    },
+    scene: {
+        preload: preload,
+        create: create,
+        update: update
+    }
+};
+
+const game = new Phaser.Game(config);
+
+let player;
+let cursors;
+let platforms;
+let enemies;
+let projectiles;
+let bg; 
+let score = 0;
+let scoreText;
+let timeText;
+let gameTimer;
+let timeLeft = 30; 
+let gameOver = false;
+let lastFired = 0;
+let gameSpeed = 1.0; 
+
+function preload () {
+    this.load.image('background', 'bg.png');   
+    this.load.image('ground', 'ground.png');   
+    this.load.image('player', 'player.png');   
+    this.load.image('w9', 'w9.png');           
+    this.load.image('1099', '1099.png');       
+    this.load.image('card', 'card.png');       
+}
+
+function create () {
+    // RESET GLOBALS ON RESTART
+    score = 0;
+    timeLeft = 30;
+    gameOver = false;
+    gameSpeed = 1.0;
+    
+    // Hide Modal if open
+    document.getElementById('game-over-modal').style.display = 'none';
+
+    // --- BACKGROUND ---
+    bg = this.add.tileSprite(400, 200, 800, 400, 'background');
+    bg.setDepth(-10); 
+
+    // --- GROUND (INVISIBLE) ---
+    platforms = this.physics.add.staticGroup();
+    let ground = platforms.create(400, 390, 'ground'); 
+    if (ground.width < 800) { ground.displayWidth = 800; }
+    ground.refreshBody(); 
+    ground.setVisible(false); 
+
+    // --- PLAYER (SCALED TO 2.4 - approx 80% of previous 3.0) ---
+    player = this.physics.add.sprite(100, 300, 'player');
+    player.setBounce(0.0); // Reduced bounce to keep feet on ground for jumping
+    player.setCollideWorldBounds(true);
+    player.setScale(2.4); 
+    player.setDepth(2);
+    
+    // Adjusted hitbox to ensure feet touch the floor reliably
+    player.body.setSize(player.width * 0.5, player.height * 0.9); 
+    player.body.setOffset(player.width * 0.25, player.height * 0.1);
+
+    // --- GROUPS ---
+    enemies = this.physics.add.group();
+    projectiles = this.physics.add.group();
+
+    // --- CONTROLS ---
+    cursors = this.input.keyboard.createCursorKeys();
+
+    // --- COLLISIONS ---
+    this.physics.add.collider(player, platforms);
+    this.physics.add.collider(enemies, platforms);
+    this.physics.add.collider(player, enemies, hitEnemy, null, this);
+    this.physics.add.overlap(projectiles, enemies, destroyEnemy, null, this);
+
+    // --- DYNAMIC ENEMY SPAWNER ---
+    this.time.delayedCall(500, spawnEnemy, [], this);
+
+    // --- UI ---
+    const textStyle = { 
+        fontSize: '28px', 
+        fontFamily: 'Inter, Arial',
+        fontWeight: '900',
+        fill: '#C3F53C', 
+        stroke: '#000000', 
+        strokeThickness: 6
+    };
+
+    scoreText = this.add.text(20, 20, 'SAVED: $0', textStyle);
+    timeText = this.add.text(580, 20, 'CLOSE: ' + timeLeft + 's', textStyle);
+
+    scoreText.setDepth(10);
+    timeText.setDepth(10);
+
+    // GAME TIMER
+    gameTimer = this.time.addEvent({
+        delay: 1000,
+        callback: updateTimer,
+        callbackScope: this,
+        loop: true
+    });
+}
+
+function update (time, delta) {
+    if (gameOver) return;
+
+    // --- FASTER DIFFICULTY RAMP ---
+    gameSpeed += 0.0015; 
+    bg.tilePositionX += (3 * gameSpeed); 
+    
+    player.setVelocityX(0);
+
+    // --- CONTROLS ---
+    if (cursors.left.isDown) {
+        player.setVelocityX(-200);
+        player.flipX = true;
+    } else if (cursors.right.isDown) {
+        player.setVelocityX(200);
+        player.flipX = false;
+    }
+
+    // --- JUMP LOGIC (FIXED) ---
+    // Added 'player.body.blocked.down' which is more reliable for static grounds
+    if (cursors.up.isDown && (player.body.touching.down || player.body.blocked.down)) {
+        player.setVelocityY(-800); // Stronger jump
+    }
+    
+    if (Phaser.Input.Keyboard.JustDown(cursors.space)) {
+        shootCard(this, time); 
+    }
+}
+
+function shootCard(scene, time) {
+    if (time < lastFired) return;
+
+    let card = projectiles.create(player.x, player.y, 'card');
+    card.setScale(1.2); 
+    card.setVelocityX(600); 
+    card.body.allowGravity = false; 
+    card.setAngularVelocity(300); 
+
+    lastFired = time + 300; 
+
+    scene.time.delayedCall(2000, () => {
+        if (card && card.active) card.destroy();
+    });
+}
+
+function spawnEnemy() {
+    if (gameOver) return;
+    
+    let textureKey = Math.random() > 0.5 ? '1099' : 'w9';
+    
+    let enemy = enemies.create(850, 300, textureKey); 
+    
+    enemy.setCollideWorldBounds(false);
+    
+    let baseSpeed = Phaser.Math.Between(-250, -400);
+    let finalSpeed = baseSpeed * gameSpeed;
+
+    // --- UNIFIED BEHAVIOR ---
+    enemy.setScale(2.4); // Scaled to 2.4 (80% of 3.0)
+    enemy.setBounce(0.85); 
+    enemy.setVelocityY(-500); 
+    enemy.setVelocityX(finalSpeed);
+
+    // --- RECURSIVE SPAWN LOGIC ---
+    let nextDelay = 1200 / gameSpeed;
+    if (nextDelay < 300) nextDelay = 300;
+
+    this.time.delayedCall(nextDelay, spawnEnemy, [], this);
+}
+
+function destroyEnemy(projectile, enemy) {
+    projectile.destroy(); 
+    enemy.destroy();      
+    score += 150;
+    scoreText.setText('SAVED: $' + score);
+}
+
+function hitEnemy (player, enemy) {
+    this.physics.pause();
+    player.setTint(0xff0000);
+    gameOver = true;
+    
+    showModal("UH OH<br>POLICY VIOLATION", "Manual entry detected.");
+}
+
+function updateTimer() {
+    timeLeft--;
+    timeText.setText('CLOSE: ' + timeLeft + 's');
+
+    if (timeLeft <= 0) {
+        this.physics.pause();
+        gameOver = true;
+        gameTimer.remove();
+        
+        showModal("BOOKS CLOSED!", "Finance Automation Unlocked.");
+    }
+}
+
+// --- HTML INTERFACE FUNCTIONS ---
+
+function showModal(title, desc) {
+    const modal = document.getElementById('game-over-modal');
+    const titleEl = document.getElementById('modal-title');
+    const descEl = document.getElementById('modal-desc');
+    
+    titleEl.innerHTML = title;
+    descEl.innerHTML = desc;
+    modal.style.display = 'block';
+}
+
+window.restartGame = function() {
+    const gameInstance = game.scene.getScene('default');
+    if (gameInstance) {
+        gameInstance.scene.restart();
+    }
+}
+
+</script>
+
+</body>
+</html>
